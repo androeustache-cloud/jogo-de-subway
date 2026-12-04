@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Subway Runner - Paisagem Lateral</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a12;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      font-family: 'Segoe UI', Arial, sans-serif;
+      overflow: hidden;
+      color: white;
+    }
+    #gameContainer {
+      position: relative;
+      width: 420px;
+      height: 700px;
+      background: #000;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 0 40px rgba(0, 180, 255, 0.25);
+    }
+    canvas { display: block; }
+    #ui {
+      position: absolute;
+      top: 18px;
+      left: 0;
+      width: 100%;
+      text-align: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+    #score {
+      font-size: 32px;
+      font-weight: 700;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+    }
+    #gameOver {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: rgba(0,0,0,0.88);
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 20;
+      backdrop-filter: blur(6px);
+    }
+    #gameOver h1 {
+      font-size: 48px;
+      margin-bottom: 8px;
+      color: #ff5e5e;
+    }
+    #finalScore {
+      font-size: 26px;
+      margin-bottom: 35px;
+    }
+    button {
+      padding: 14px 36px;
+      font-size: 18px;
+      background: linear-gradient(135deg, #00c853, #00a844);
+      border: none;
+      border-radius: 50px;
+      color: white;
+      cursor: pointer;
+      font-weight: 600;
+      box-shadow: 0 6px 20px rgba(0,200,80,0.4);
+    }
+    button:hover { transform: scale(1.05); }
+    .instructions {
+      position: absolute;
+      bottom: 16px;
+      width: 100%;
+      text-align: center;
+      font-size: 13px;
+      color: rgba(255,255,255,0.55);
+      pointer-events: none;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div id="gameContainer">
+    <canvas id="gameCanvas" width="420" height="700"></canvas>
+    
+    <div id="ui">
+      <div id="score">0</div>
+    </div>
+
+    <div id="gameOver">
+      <h1>Game Over</h1>
+      <div id="finalScore">Pontuação: 0</div>
+      <button onclick="restartGame()">Jogar Novamente</button>
+    </div>
+
+    <div class="instructions">
+      ← → ou A D para mudar de pista<br>
+      Espaço ou ↑ para pular
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const gameOverScreen = document.getElementById("gameOver");
+    const finalScoreEl = document.getElementById("finalScore");
+
+    const LANES = [105, 210, 315]; // 3 pistas mais centralizadas
+    let playerLane = 1;
+    let playerY = 560;
+    let playerJumping = false;
+    let jumpVelocity = 0;
+    const gravity = 0.85;
+    const jumpPower = -15;
+
+    let score = 0;
+    let speed = 5.8;
+    let gameRunning = true;
+    let obstacles = [];
+    let coins = [];
+    let sideObjects = []; // objetos dos lados (prédios, árvores, etc)
+    let frame = 0;
+
+    // Cores dos prédios
+    const buildingColors = ["#2c3e50", "#34495e", "#1a252f", "#3d5a80", "#2e4053"];
+
+    function createSideObject() {
+      const side = Math.random() < 0.5 ? "left" : "right";
+      const type = Math.random();
+
+      let obj = {
+        side: side,
+        y: -180,
+        speed: speed * 0.95
+      };
+
+      if (type < 0.55) {
+        // Prédio
+        obj.type = "building";
+        obj.width = 55 + Math.random() * 40;
+        obj.height = 120 + Math.random() * 160;
+        obj.color = buildingColors[Math.floor(Math.random() * buildingColors.length)];
+      } else if (type < 0.8) {
+        // Árvore
+        obj.type = "tree";
+        obj.width = 40;
+        obj.height = 90 + Math.random() * 50;
+      } else {
+        // Poste / painel
+        obj.type = "pole";
+        obj.width = 12;
+        obj.height = 110 + Math.random() * 40;
+      }
+
+      sideObjects.push(obj);
+    }
+
+    // Controles
+    document.addEventListener("keydown", (e) => {
+      if (!gameRunning) return;
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+        if (playerLane > 0) playerLane--;
+      }
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+        if (playerLane < 2) playerLane++;
+      }
+      if ((e.key === " " || e.key === "ArrowUp") && !playerJumping) {
+        playerJumping = true;
+        jumpVelocity = jumpPower;
+      }
+    });
+
+    // Touch
+    let touchStartX = 0;
+    canvas.addEventListener("touchstart", e => touchStartX = e.touches[0].clientX);
+    canvas.addEventListener("touchend", e => {
+      if (!gameRunning) return;
+      const diff = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(diff) > 35) {
+        if (diff > 0 && playerLane < 2) playerLane++;
+        else if (diff < 0 && playerLane > 0) playerLane--;
+      } else if (!playerJumping) {
+        playerJumping = true;
+        jumpVelocity = jumpPower;
+      }
+    });
+
+    function createObstacle() {
+      const lane = Math.floor(Math.random() * 3);
+      obstacles.push({
+        x: LANES[lane],
+        y: -90,
+        width: 50,
+        height: 70,
+        lane: lane
+      });
+    }
+
+    function createCoin() {
+      const lane = Math.floor(Math.random() * 3);
+      coins.push({
+        x: LANES[lane],
+        y: -30,
+        radius: 13,
+        lane: lane,
+        collected: false
+      });
+    }
+
+    function update() {
+      if (!gameRunning) return;
+
+      frame++;
+      score += 1;
+      scoreEl.textContent = score;
+
+      if (frame % 260 === 0) speed += 0.32;
+
+      // Pulo
+      if (playerJumping) {
+        jumpVelocity += gravity;
+        playerY += jumpVelocity;
+        if (playerY >= 560) {
+          playerY = 560;
+          playerJumping = false;
+          jumpVelocity = 0;
+        }
+      }
+
+      // Gera objetos laterais
+      if (frame % 38 === 0) createSideObject();
+
+      // Atualiza objetos laterais
+      for (let i = sideObjects.length - 1; i >= 0; i--) {
+        sideObjects[i].y += sideObjects[i].speed;
+        if (sideObjects[i].y > 800) sideObjects.splice(i, 1);
+      }
+
+      if (frame % 70 === 0) createObstacle();
+      if (frame % 45 === 0) createCoin();
+
+      // Obstáculos
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        obstacles[i].y += speed;
+
+        if (
+          obstacles[i].lane === playerLane &&
+          obstacles[i].y + obstacles[i].height > playerY + 8 &&
+          obstacles[i].y < playerY + 55 &&
+          !playerJumping
+        ) {
+          endGame();
+        }
+        if (obstacles[i].y > 750) obstacles.splice(i, 1);
+      }
+
+      // Moedas
+      for (let i = coins.length - 1; i >= 0; i--) {
+        coins[i].y += speed;
+        const dx = coins[i].x - LANES[playerLane];
+        const dy = coins[i].y - (playerY + 25);
+        if (Math.sqrt(dx*dx + dy*dy) < 36 && !coins[i].collected) {
+          coins[i].collected = true;
+          score += 50;
+        }
+        if (coins[i].y > 750 || coins[i].collected) coins.splice(i, 1);
+      }
+    }
+
+    function drawBackground() {
+      // Céu limpo e bonito
+      const gradient = ctx.createLinearGradient(0, 0, 0, 700);
+      gradient.addColorStop(0, "#0f2027");
+      gradient.addColorStop(0.4, "#203a43");
+      gradient.addColorStop(1, "#2c5364");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Estrelas suaves
+      ctx.fillStyle = "rgba(255,255,255,0.6)";
+      for (let i = 0; i < 40; i++) {
+        const x = (i * 97) % 420;
+        const y = (i * 53) % 300;
+        ctx.beginPath();
+        ctx.arc(x, y, 1.1, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+
+    function drawSideObjects() {
+      sideObjects.forEach(obj => {
+        const x = obj.side === "left" ? 28 : 420 - 28 - obj.width;
+
+        if (obj.type === "building") {
+          // Prédio
+          ctx.fillStyle = obj.color;
+          ctx.fillRect(x, obj.y, obj.width, obj.height);
+
+          // Janelas
+          ctx.fillStyle = "rgba(255, 220, 100, 0.75)";
+          for (let row = 0; row < 6; row++) {
+            for (let col = 0; col < 3; col++) {
+              if (Math.random() > 0.3) {
+                ctx.fillRect(
+                  x + 8 + col * 14,
+                  obj.y + 15 + row * 22,
+                  9, 12
+                );
+              }
+            }
+          }
+
+          // Topo do prédio
+          ctx.fillStyle = "#1a1a1a";
+          ctx.fillRect(x - 3, obj.y, obj.width + 6, 8);
+        }
+        else if (obj.type === "tree") {
+          // Tronco
+          ctx.fillStyle = "#5d4037";
+          ctx.fillRect(x + 14, obj.y + 50, 12, 55);
+
+          // Copa
+          ctx.fillStyle = "#2e7d32";
+          ctx.beginPath();
+          ctx.arc(x + 20, obj.y + 45, 28, 0, Math.PI*2);
+          ctx.fill();
+          ctx.fillStyle = "#388e3c";
+          ctx.beginPath();
+          ctx.arc(x + 12, obj.y + 30, 20, 0, Math.PI*2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(x + 28, obj.y + 30, 20, 0, Math.PI*2);
+          ctx.fill();
+        }
+        else if (obj.type === "pole") {
+          // Poste
+          ctx.fillStyle = "#555";
+          ctx.fillRect(x + 4, obj.y, 8, obj.height);
+          
+          // Luz
+          ctx.fillStyle = "#ffeb3b";
+          ctx.beginPath();
+          ctx.arc(x + 8, obj.y + 8, 7, 0, Math.PI*2);
+          ctx.fill();
+        }
+      });
+    }
+
+    function drawTracks() {
+      // Área das pistas (mais escura)
+      ctx.fillStyle = "#1a1a1a";
+      ctx.fillRect(55, 0, 310, 700);
+
+      // Linhas divisórias das pistas
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(157, 0); ctx.lineTo(157, 700);
+      ctx.moveTo(262, 0); ctx.lineTo(262, 700);
+      ctx.stroke();
+
+      // Trilhos
+      ctx.strokeStyle = "#777";
+      ctx.lineWidth = 5;
+      [105, 210, 315].forEach(lane => {
+        ctx.beginPath();
+        ctx.moveTo(lane - 26, 0);
+        ctx.lineTo(lane - 26, 700);
+        ctx.moveTo(lane + 26, 0);
+        ctx.lineTo(lane + 26, 700);
+        ctx.stroke();
+      });
+
+      // Travessas dos trilhos
+      ctx.strokeStyle = "#555";
+      ctx.lineWidth = 7;
+      for (let i = 0; i < 16; i++) {
+        const y = ((frame * speed) + i * 52) % 850 - 40;
+        [105, 210, 315].forEach(lane => {
+          ctx.beginPath();
+          ctx.moveTo(lane - 30, y);
+          ctx.lineTo(lane + 30, y);
+          ctx.stroke();
+        });
+      }
+    }
+
+    function drawPlayer() {
+      const x = LANES[playerLane];
+
+      // Sombra
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.beginPath();
+      ctx.ellipse(x, 618, 24, 9, 0, 0, Math.PI*2);
+      ctx.fill();
+
+      // Corpo
+      ctx.fillStyle = "#00e676";
+      ctx.fillRect(x - 20, playerY + 18, 40, 42);
+
+      // Cabeça
+      ctx.fillStyle = "#69f0ae";
+      ctx.beginPath();
+      ctx.arc(x, playerY + 16, 19, 0, Math.PI*2);
+      ctx.fill();
+
+      // Olhos
+      ctx.fillStyle = "#111";
+      ctx.beginPath();
+      ctx.arc(x - 7, playerY + 14, 4, 0, Math.PI*2);
+      ctx.arc(x + 7, playerY + 14, 4, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    function drawObstacles() {
+      obstacles.forEach(obs => {
+        ctx.fillStyle = "#e53935";
+        ctx.fillRect(obs.x - obs.width/2, obs.y, obs.width, obs.height);
+        ctx.fillStyle = "#b71c1c";
+        ctx.fillRect(obs.x - obs.width/2, obs.y, obs.width, 12);
+        ctx.fillStyle = "#ffeb3b";
+        ctx.fillRect(obs.x - 16, obs.y + 28, 32, 9);
+      });
+    }
+
+    function drawCoins() {
+      coins.forEach(coin => {
+        if (coin.collected) return;
+        ctx.fillStyle = "rgba(255, 215, 0, 0.25)";
+        ctx.beginPath();
+        ctx.arc(coin.x, coin.y, 20, 0, Math.PI*2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffd700";
+        ctx.beginPath();
+        ctx.arc(coin.x, coin.y, 13, 0, Math.PI*2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffb300";
+        ctx.beginPath();
+        ctx.arc(coin.x, coin.y, 7, 0, Math.PI*2);
+        ctx.fill();
+      });
+    }
+
+    function draw() {
+      drawBackground();
+      drawSideObjects();   // ← paisagem dos lados
+      drawTracks();
+      drawObstacles();
+      drawCoins();
+      drawPlayer();
+    }
+
+    function endGame() {
+      gameRunning = false;
+      finalScoreEl.textContent = `Pontuação: ${score}`;
+      gameOverScreen.style.display = "flex";
+    }
+
+    function restartGame() {
+      playerLane = 1;
+      playerY = 560;
+      playerJumping = false;
+      jumpVelocity = 0;
+      score = 0;
+      speed = 5.8;
+      obstacles = [];
+      coins = [];
+      sideObjects = [];
+      frame = 0;
+      gameRunning = true;
+      gameOverScreen.style.display = "none";
+      scoreEl.textContent = "0";
+    }
+
+    function gameLoop() {
+      update();
+      draw();
+      requestAnimationFrame(gameLoop);
+    }
+
+    gameLoop();
+  </script>
